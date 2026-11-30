@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Pin map for the classic ESP32-WROOM-32 board of the physical prototype, selected from the build target; the ESP32-S3 map is unchanged.
+
 ## [0.2.0] - 2026-11-25
 
 ### Added
