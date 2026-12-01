@@ -81,6 +81,23 @@ constexpr float kBatteryDividerRatio = 2.0f;
 // Full-scale voltage of the raw ADC counts that PowerManager reads.
 constexpr uint32_t kAdcFullScaleMillivolts = 2500;
 
+// Demo-sized low-power profile: the rest period outlasts the Wokwi scenarios (each under 40 s),
+// so they never reach sleep, and a sleep shows within a minute in a demo.
+constexpr bool kLowPowerEnabled = true;
+// Placeholder like kActivityFullScale: at or below this index the animal counts as resting.
+constexpr float kRestActivityIndex = 5.0f;
+constexpr uint32_t kRestPeriodMs = 60000;
+constexpr uint32_t kSleepIntervalMs = 30000;
+// One reporting interval: a shorter sleep would wake the collar without a reading to send.
+constexpr uint32_t kMinSleepIntervalMs = kReadingIntervalMs;
+// Bounds a mistyped sleep-interval command; a longer sleep needs a deliberate change.
+constexpr uint32_t kMaxSleepIntervalMs = 600000;
+// RTC-capable GPIO7 (the ESP32-S3 RTC GPIOs are 0-21); the MPU-6050 INT pin is wired here.
+constexpr uint8_t kMotionWakePin = 7;
+// Placeholders until calibrated on animals: MOT_THR counts 2 mg and MOT_DUR counts 1 ms.
+constexpr uint8_t kMotionWakeThreshold = 32;
+constexpr uint8_t kMotionWakeDurationMs = 50;
+
 }  // namespace CollarConfig
 
 #endif  // COLLAR_CONFIG_H
