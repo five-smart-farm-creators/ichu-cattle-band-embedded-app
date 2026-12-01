@@ -1,11 +1,11 @@
-# Wokwi CI scenario: a collar at rest sleeps, and a serial command rejects a sleep interval below the
-# allowed minimum. Wokwi may not simulate deep sleep; the wake step is the one that depends on it.
+# Wokwi CI scenario: a collar at rest sleeps and wakes on the timer, then a serial command below the
+# allowed minimum is rejected. The command is sent after the wake, once loop() reads the console.
 name: Collar power
 version: 1
 author: SmartFarm
 
 steps:
-  - write-serial: "sleep-interval 1\n"
-  - wait-serial: 'rejected sleep interval 1'
   - wait-serial: '[power] resting, sleeping for'
   - wait-serial: '[power] woke by timer'
+  - write-serial: "sleep-interval 1\n"
+  - wait-serial: 'rejected sleep interval 1'
