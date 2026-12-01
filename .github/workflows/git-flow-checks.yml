@@ -95,6 +95,15 @@ jobs:
           timeout: 180000
           scenario: tests/collar-sensors.test.yaml
 
+      - name: Simulate the collar low-power profile in Wokwi
+        if: env.WOKWI_CLI_TOKEN != ''
+        uses: wokwi/wokwi-ci-action@v1
+        with:
+          token: ${{ secrets.WOKWI_CLI_TOKEN }}
+          path: /
+          timeout: 180000
+          scenario: tests/collar-power.test.yaml
+
   end-to-end:
     needs: build
     runs-on: ubuntu-latest
