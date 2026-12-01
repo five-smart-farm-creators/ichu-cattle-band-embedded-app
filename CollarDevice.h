@@ -16,6 +16,8 @@ public:
     CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gateway);
 
     void on(Event event) override;
+    // Applies a serial command; only `sleep-interval <ms>` is known and other lines are ignored.
+    void handleSerialLine(const String& line);
 
 protected:
     void processQueuedTelemetryData(const TelemetryPackage* rawQueueItemPayload) const override;

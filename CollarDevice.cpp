@@ -1,10 +1,12 @@
 #include "CollarDevice.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <Wire.h>
 #include <algorithm>
 #include <esp_sleep.h>
 #include <memory>
+#include <stdlib.h>
 
 #include "CollarConfig.h"
 #include "TelemetryPayload.h"
@@ -60,6 +62,25 @@ void reportWakeCause() {
         default:
             break;
     }
+}
+
+// Same namespace as the boot counter in CollarClock, so the collar keeps one NVS namespace.
+constexpr char kPreferencesNamespace[] = "ichu";
+constexpr char kSleepIntervalKey[] = "sleepMs";
+
+uint32_t loadSleepInterval() {
+    Preferences preferences;
+    preferences.begin(kPreferencesNamespace, false);
+    const uint32_t stored = preferences.getUInt(kSleepIntervalKey, 0);
+    preferences.end();
+    return stored;
+}
+
+void storeSleepInterval(const uint32_t intervalMs) {
+    Preferences preferences;
+    preferences.begin(kPreferencesNamespace, false);
+    preferences.putUInt(kSleepIntervalKey, intervalMs);
+    preferences.end();
 }
 
 // MPU-6050 registers of the motion wake; the framework keeps its own copies private.
@@ -124,6 +145,10 @@ CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gate
       gps_(Serial1, CollarConfig::kGpsRxPin, CollarConfig::kGpsTxPin, CollarConfig::kGpsBaud, this),
       gas_(CollarConfig::kGasPin) {
     reportWakeCause();
+    // A stored value that the current bounds reject keeps the default interval.
+    if (const uint32_t storedMs = loadSleepInterval(); storedMs != 0) {
+        power_.applySleepInterval(storedMs);
+    }
     clock_.begin();
     // The framework OneWireTemperatureSensor misreads the DS18B20 in Wokwi, so the DallasTemperature driver stays.
     temperature_.begin();
@@ -337,4 +362,19 @@ void CollarDevice::enterRestSleep() const {
     // Deep sleep cuts the UART, so the log line has to leave the transmit FIFO first.
     Serial.flush();
     esp_deep_sleep_start();
+}
+
+void CollarDevice::handleSerialLine(const String& line) {
+    static constexpr char kSleepIntervalCommand[] = "sleep-interval ";
+    if (!line.startsWith(kSleepIntervalCommand)) {
+        return;
+    }
+    const auto requestedMs = static_cast<uint32_t>(strtoul(line.c_str() + sizeof(kSleepIntervalCommand) - 1, nullptr, 10));
+    if (power_.applySleepInterval(requestedMs)) {
+        storeSleepInterval(requestedMs);
+        Serial.printf("[power] sleep interval set to %lu ms\n", static_cast<unsigned long>(requestedMs));
+    } else {
+        Serial.printf("[power] rejected sleep interval %lu, keeping %lu\n", static_cast<unsigned long>(requestedMs),
+                      static_cast<unsigned long>(power_.sleepIntervalMs()));
+    }
 }
