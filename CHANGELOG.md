@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Low-power profile: after a rest period the collar sleeps in ESP32 deep sleep and wakes on a timer or on motion. The sleep interval can be changed with the `sleep-interval <ms>` serial command.
+
 ## [0.2.0] - 2026-11-25
 
 ### Added
