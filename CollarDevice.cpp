@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <algorithm>
+#include <esp_sleep.h>
 #include <memory>
 
 #include "CollarConfig.h"
@@ -46,6 +47,13 @@ void printSummary(const TelemetryReading& reading) {
     Serial.println();
 }
 
+// Only a deep sleep wake has a cause worth printing; a power-on reset stays silent.
+void reportWakeCause() {
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+        Serial.println("[power] woke by timer");
+    }
+}
+
 }  // namespace
 
 CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gateway)
@@ -57,6 +65,7 @@ CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gate
               ImuSensor::IMU_GYRO_FS_250, this),
       gps_(Serial1, CollarConfig::kGpsRxPin, CollarConfig::kGpsTxPin, CollarConfig::kGpsBaud, this),
       gas_(CollarConfig::kGasPin) {
+    reportWakeCause();
     clock_.begin();
     // The framework OneWireTemperatureSensor misreads the DS18B20 in Wokwi, so the DallasTemperature driver stays.
     temperature_.begin();
@@ -91,7 +100,7 @@ void CollarDevice::on(Event event) {
         motionFailed_ = true;
     } else if (event.identifier == kPulseSampleEvent) {
         heart_.addSample(millis());
-    } else if (event.identifier == kReadingEvent && millis() >= CollarConfig::kReadingIntervalMs) {
+    } else if (event.identifier == kReadingEvent && millis() >= CollarConfig::kReadingIntervalMs && !restSleepQueued_) {
         // The first report fires right after boot, before any interval has filled.
         buildAndQueueReading();
     }
@@ -118,9 +127,11 @@ void CollarDevice::buildAndQueueReading() {
 
     if (motionFailed_) {
         reading.activityIndexFailed = true;
+        power_.resetRest();
     } else {
         reading.hasActivityIndex = true;
         reading.activityIndex = activity_.index();
+        power_.observeActivity(reading.activityIndex, millis());
     }
     activity_.reset();
 
@@ -159,7 +170,12 @@ void CollarDevice::buildAndQueueReading() {
         reading.accuracyMeters = location.horizontalDilutionOfPrecision * CollarConfig::kGpsUereMeters;
     }
 
-    enqueueTelemetryPayload(std::make_unique<TelemetryReadingPackage>(reading));
+    const bool sleepAfterSend = power_.shouldSleep(millis());
+    const bool queued = enqueueTelemetryPayload(std::make_unique<TelemetryReadingPackage>(reading, sleepAfterSend));
+    if (sleepAfterSend && queued) {
+        // Readings stop here, so nothing can queue behind the one that precedes sleep.
+        restSleepQueued_ = true;
+    }
     printSummary(reading);
 }
 
@@ -178,7 +194,12 @@ SendOutcome CollarDevice::post(const char* body) const {
 
 void CollarDevice::processQueuedTelemetryData(const TelemetryPackage* rawQueueItemPayload) const {
     // The device enqueues only TelemetryReadingPackage; the framework's diagnostics package is never requested.
-    const TelemetryReading& reading = static_cast<const TelemetryReadingPackage*>(rawQueueItemPayload)->reading();
+    const auto* package = static_cast<const TelemetryReadingPackage*>(rawQueueItemPayload);
+    // The queue is first in, first out, so this packet is the last one left before sleep.
+    if (package->isLastBeforeSleep()) {
+        sleepPending_ = true;
+    }
+    const TelemetryReading& reading = package->reading();
     char body[TelemetryPayload::kMaxLength];
     if (TelemetryPayload::serialize(reading, body, sizeof(body)) == 0) {
         Serial.printf("[edge] %s exceeds the payload buffer, dropped\n", reading.eventId);
@@ -239,4 +260,18 @@ void CollarDevice::maintainNetworkServices() const {
         Serial.println("[clock] NTP sync started");
         TimeSynchronizationDriver::initialize(CollarConfig::kTimeZone, CollarConfig::kNtpServer);
     }
+    if (sleepPending_) {
+        enterRestSleep();
+    }
+}
+
+// Runs after the reading before sleep has been handled, so no packet is left in the queue.
+void CollarDevice::enterRestSleep() const {
+    const uint32_t sleepMs = power_.sleepIntervalMs();
+    Serial.printf("[power] resting, sleeping for %lu s\n", static_cast<unsigned long>(sleepMs / 1000));
+    wifi_.disconnect();
+    esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleepMs) * 1000ULL);
+    // Deep sleep cuts the UART, so the log line has to leave the transmit FIFO first.
+    Serial.flush();
+    esp_deep_sleep_start();
 }
