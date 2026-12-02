@@ -175,7 +175,7 @@ jobs:
           nohup ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -T -R0:localhost:5000 free.pinggy.io > "$RUNNER_TEMP/tunnel.log" 2>&1 &
           host=""
           for _ in $(seq 1 30); do
-            host="$(grep -o 'https://[a-z0-9.-]*pinggy-free\.link' "$RUNNER_TEMP/tunnel.log" | head -n 1 | sed 's#https://##')"
+            host="$(grep -o 'https://[a-z0-9.-]*pinggy-free\.link' "$RUNNER_TEMP/tunnel.log" | head -n 1 | sed 's#https://##' || true)"
             if [ -n "$host" ]; then
               break
             fi
