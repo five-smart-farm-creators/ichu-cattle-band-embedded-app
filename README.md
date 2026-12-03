@@ -24,17 +24,17 @@ Framework classes in use: `Device`, `ImuSensor`, `GeolocationSensor`, `GasSensor
 
 ## Hardware
 
-| Part | Interface | ESP32-S3 pin | Notes |
-| --- | --- | --- | --- |
-| DS18B20 temperature probe | 1-Wire (DQ) | GPIO4 | 4.7 kΩ pull-up between DQ and 3V3 |
-| MPU-6050 accelerometer | I2C (SDA, SCL) | GPIO8, GPIO9 | Board default I2C pins; address 0x68, range ±4 g |
-| MPU-6050 interrupt (INT) | Digital output | GPIO7 | Wakes the collar from deep sleep on motion; RTC-capable pin |
-| NEO-6M GPS module | UART1, 9600 baud | GPIO18 receives the module TX, GPIO17 drives the module RX | NMEA 0183 sentences |
-| Li-ion battery | ADC through a 1:2 divider | GPIO1 | Two equal resistors halve the cell voltage |
-| SP-203 pulse sensor | Analog (ADC1) | GPIO5 | Photoelectric PPG output around mid-rail |
-| MQ-2 gas sensor | Analog AO (ADC1) | GPIO6 | 5 V module; AO needs a divider to 3.3 V; DO unused |
+| Part | Interface | ESP32-S3 pin | Classic ESP32 pin | Notes |
+| --- | --- | --- | --- | --- |
+| DS18B20 temperature probe | 1-Wire (DQ) | GPIO4 | GPIO4 | 4.7 kΩ pull-up between DQ and 3V3 |
+| MPU-6050 accelerometer | I2C (SDA, SCL) | GPIO8, GPIO9 | GPIO21, GPIO22 | Board default I2C pins; address 0x68, range ±4 g |
+| MPU-6050 interrupt (INT) | Digital output | GPIO7 | GPIO36 | Wakes the collar from deep sleep on motion; RTC-capable pin |
+| NEO-6M GPS module | UART1, 9600 baud | GPIO18 receives the module TX, GPIO17 drives the module RX | GPIO16 receives the module TX, GPIO17 drives the module RX | NMEA 0183 sentences |
+| Li-ion battery | ADC through a 1:2 divider | GPIO1 | GPIO33 | Two equal resistors halve the cell voltage |
+| SP-203 pulse sensor | Analog (ADC1) | GPIO5 | GPIO34 | Photoelectric PPG output around mid-rail |
+| MQ-2 gas sensor | Analog AO (ADC1) | GPIO6 | GPIO35 | 5 V module; AO needs a divider to 3.3 V; DO unused |
 
-All modules except the MQ-2 share the 3V3 and GND rails of the board. The MQ-2 heater runs on 5 V and draws about 150 mA, which shortens the battery life of a collar considerably; it is a prototype choice, and the Wokwi part runs on 3V3 without the divider.
+The Wokwi project uses the ESP32-S3 DevKitC-1; the physical prototype is a classic 38-pin ESP32-WROOM-32 board (`esp32:esp32:esp32`), and `CollarConfig.h` picks the pin map from the build target. All modules except the MQ-2 share the 3V3 and GND rails of the board. The MQ-2 heater runs on 5 V and draws about 150 mA, which shortens the battery life of a collar considerably; it is a prototype choice, and the Wokwi part runs on 3V3 without the divider.
 
 ---
 
