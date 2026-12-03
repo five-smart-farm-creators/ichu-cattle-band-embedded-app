@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+// Defines CONFIG_IDF_TARGET_*, which picks the pin map below.
+#include <sdkconfig.h>
 
 // A fresh clone builds with the development values until CollarSecrets.h exists.
 #if __has_include("CollarSecrets.h")
@@ -23,15 +25,26 @@ constexpr char kNtpServer[] = "pool.ntp.org";
 constexpr char kTimeZone[] = "UTC0";
 
 constexpr uint8_t kTemperaturePin = 4;
+constexpr uint32_t kGpsBaud = 9600;
+#if CONFIG_IDF_TARGET_ESP32S3
 // Source id of the motion sensor; its I2C bus uses the board default pins, SDA 8 and SCL 9.
 constexpr uint8_t kI2cSdaPin = 8;
 constexpr uint8_t kGpsRxPin = 18;
 constexpr uint8_t kGpsTxPin = 17;
-constexpr uint32_t kGpsBaud = 9600;
 constexpr uint8_t kBatteryPin = 1;
 // ADC1 pins, so the readings keep working while Wi-Fi is on.
 constexpr uint8_t kPulsePin = 5;
 constexpr uint8_t kGasPin = 6;
+#else
+// Classic ESP32 prototype board: GPIO1 is the serial console and GPIO6 belongs to the flash,
+// so the analog inputs move to ADC1 pins 33-35; I2C uses the board default SDA 21 and SCL 22.
+constexpr uint8_t kI2cSdaPin = 21;
+constexpr uint8_t kGpsRxPin = 16;
+constexpr uint8_t kGpsTxPin = 17;
+constexpr uint8_t kBatteryPin = 33;
+constexpr uint8_t kPulsePin = 34;
+constexpr uint8_t kGasPin = 35;
+#endif
 
 // Mirror the edge and backend BodyTemperature range, so a collar off the animal
 // reports an invalid temperature instead of losing the whole reading.
