@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Low-power profile: after a rest period the collar sleeps in ESP32 deep sleep and wakes on a timer or on motion. The sleep interval can be changed with the `sleep-interval <ms>` serial command.
 
+### Fixed
+
+- A freshly flashed collar, and every Wokwi run, starts its boot counter at a random value, so its event ids no longer repeat ones the Edge API already stored.
+
 ## [0.2.0] - 2026-11-25
 
 ### Added
