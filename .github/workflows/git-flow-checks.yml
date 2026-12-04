@@ -95,13 +95,22 @@ jobs:
           timeout: 180000
           scenario: tests/collar-sensors.test.yaml
 
+      - name: Simulate the collar low-power profile in Wokwi
+        if: env.WOKWI_CLI_TOKEN != ''
+        uses: wokwi/wokwi-ci-action@v1
+        with:
+          token: ${{ secrets.WOKWI_CLI_TOKEN }}
+          path: /
+          timeout: 180000
+          scenario: tests/collar-power.test.yaml
+
   end-to-end:
     needs: build
     runs-on: ubuntu-latest
     env:
       # Absent on forks and until the team adds the secret; the end-to-end simulation is then skipped.
       WOKWI_CLI_TOKEN: ${{ secrets.WOKWI_CLI_TOKEN }}
-      # Edge API settings for this run; the collar reaches the API through a bore tunnel.
+      # Edge API settings for this run; the collar reaches the API through a public tunnel.
       APP_ENV: development
       # Debug mode would expose the Werkzeug debugger through the public tunnel.
       DEBUG: "false"
@@ -171,19 +180,19 @@ jobs:
         if: env.WOKWI_CLI_TOKEN != ''
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/bore.tar.gz" https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz
-          tar -xzf "$RUNNER_TEMP/bore.tar.gz" -C "$RUNNER_TEMP"
-          nohup "$RUNNER_TEMP/bore" local 5000 --to bore.pub > "$RUNNER_TEMP/bore.log" 2>&1 &
-          port=""
+          # bore.pub went down on 2026-12-01; Pinggy's free SSH tunnel also serves plain HTTP for one hour.
+          nohup ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -T -R0:localhost:5000 free.pinggy.io > "$RUNNER_TEMP/tunnel.log" 2>&1 &
+          host=""
           for _ in $(seq 1 30); do
-            port="$(sed -n 's/.*listening at bore\.pub:\([0-9]*\).*/\1/p' "$RUNNER_TEMP/bore.log" | head -n 1)"
-            if [ -n "$port" ]; then
+            host="$(grep -o 'https://[a-z0-9.-]*pinggy-free\.link' "$RUNNER_TEMP/tunnel.log" | head -n 1 | sed 's#https://##' || true)"
+            if [ -n "$host" ]; then
               break
             fi
             sleep 1
           done
-          if [ -z "$port" ]; then
-            echo "bore did not report a public port within 30 s" >&2
+          if [ -z "$host" ]; then
+            echo "the tunnel did not report a public host within 30 s" >&2
+            cat "$RUNNER_TEMP/tunnel.log" >&2
             exit 1
           fi
           cat > CollarSecrets.h <<EOF
@@ -197,7 +206,7 @@ jobs:
           constexpr char kDeviceApiKey[] = "$DEVELOPMENT_DEVICE_API_KEY";
           constexpr char kWifiSsid[] = "Wokwi-GUEST";
           constexpr char kWifiPassword[] = "";
-          constexpr char kEdgeBaseUrl[] = "http://bore.pub:$port";
+          constexpr char kEdgeBaseUrl[] = "http://$host";
 
           }  // namespace CollarSecrets
 
@@ -254,4 +263,4 @@ jobs:
         run: |
           set -euo pipefail
           tail -n 100 "$RUNNER_TEMP/edge.log" || true
-          tail -n 100 "$RUNNER_TEMP/bore.log" || true
+          tail -n 100 "$RUNNER_TEMP/tunnel.log" || true

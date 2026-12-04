@@ -1,8 +1,12 @@
 #include "CollarDevice.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
+#include <Wire.h>
 #include <algorithm>
+#include <esp_sleep.h>
 #include <memory>
+#include <stdlib.h>
 
 #include "CollarConfig.h"
 #include "TelemetryPayload.h"
@@ -46,6 +50,89 @@ void printSummary(const TelemetryReading& reading) {
     Serial.println();
 }
 
+// Only a deep sleep wake has a cause worth printing; a power-on reset stays silent.
+void reportWakeCause() {
+    switch (esp_sleep_get_wakeup_cause()) {
+        case ESP_SLEEP_WAKEUP_TIMER:
+            Serial.println("[power] woke by timer");
+            break;
+        case ESP_SLEEP_WAKEUP_EXT0:
+            Serial.println("[power] woke by motion");
+            break;
+        default:
+            break;
+    }
+}
+
+// Same namespace as the boot counter in CollarClock, so the collar keeps one NVS namespace.
+constexpr char kPreferencesNamespace[] = "ichu";
+constexpr char kSleepIntervalKey[] = "sleepMs";
+
+uint32_t loadSleepInterval() {
+    Preferences preferences;
+    preferences.begin(kPreferencesNamespace, false);
+    const uint32_t stored = preferences.getUInt(kSleepIntervalKey, 0);
+    preferences.end();
+    return stored;
+}
+
+void storeSleepInterval(const uint32_t intervalMs) {
+    Preferences preferences;
+    preferences.begin(kPreferencesNamespace, false);
+    preferences.putUInt(kSleepIntervalKey, intervalMs);
+    preferences.end();
+}
+
+// MPU-6050 registers of the motion wake; the framework keeps its own copies private.
+constexpr uint8_t kRegisterAccelConfig = 0x1C;
+constexpr uint8_t kRegisterMotionThreshold = 0x1F;
+constexpr uint8_t kRegisterMotionDuration = 0x20;
+constexpr uint8_t kRegisterIntPinConfig = 0x37;
+constexpr uint8_t kRegisterIntEnable = 0x38;
+constexpr uint8_t kRegisterIntStatus = 0x3A;
+// The 0.63 Hz high-pass filter removes gravity, so the threshold compares movement only.
+constexpr uint8_t kAccelConfigMotionWake = static_cast<uint8_t>(ImuSensor::IMU_ACCEL_FS_4G | 0x04);
+// Holds INT high until INT_STATUS is read, so a short pulse cannot be missed by the wake.
+constexpr uint8_t kIntPinLatchEnabled = 0x20;
+constexpr uint8_t kIntEnableMotion = 0x40;
+
+bool writeMotionRegister(const uint8_t registerAddress, const uint8_t value) {
+    Wire.beginTransmission(ImuSensor::DEFAULT_I2C_ADDRESS);
+    Wire.write(registerAddress);
+    Wire.write(value);
+    return Wire.endTransmission() == 0;
+}
+
+// Reading INT_STATUS clears the latched flag, so a flag left from before the sleep cannot wake the collar at once.
+void clearMotionInterruptStatus() {
+    Wire.beginTransmission(ImuSensor::DEFAULT_I2C_ADDRESS);
+    Wire.write(kRegisterIntStatus);
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(ImuSensor::DEFAULT_I2C_ADDRESS, static_cast<uint8_t>(1)) == 1) {
+        Wire.read();
+    }
+}
+
+// Runs at boot and whenever an armed sleep is abandoned, so the sensor returns to normal readings.
+void disarmMotionWake() {
+    writeMotionRegister(kRegisterIntEnable, 0);
+    writeMotionRegister(kRegisterAccelConfig, ImuSensor::IMU_ACCEL_FS_4G);
+    clearMotionInterruptStatus();
+}
+
+// Returns false, with the sensor restored, when the MPU-6050 rejects one of the writes.
+bool armMotionWake() {
+    const bool armed = writeMotionRegister(kRegisterAccelConfig, kAccelConfigMotionWake) &&
+                       writeMotionRegister(kRegisterMotionThreshold, CollarConfig::kMotionWakeThreshold) &&
+                       writeMotionRegister(kRegisterMotionDuration, CollarConfig::kMotionWakeDurationMs) &&
+                       writeMotionRegister(kRegisterIntPinConfig, kIntPinLatchEnabled) &&
+                       writeMotionRegister(kRegisterIntEnable, kIntEnableMotion);
+    if (!armed) {
+        MODEST_LOG_W("Collar", "MPU-6050 did not accept the motion wake, staying awake");
+        disarmMotionWake();
+    }
+    return armed;
+}
+
 }  // namespace
 
 CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gateway)
@@ -57,6 +144,11 @@ CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gate
               ImuSensor::IMU_GYRO_FS_250, this),
       gps_(Serial1, CollarConfig::kGpsRxPin, CollarConfig::kGpsTxPin, CollarConfig::kGpsBaud, this),
       gas_(CollarConfig::kGasPin) {
+    reportWakeCause();
+    // A stored value that the current bounds reject keeps the default interval.
+    if (const uint32_t storedMs = loadSleepInterval(); storedMs != 0) {
+        power_.applySleepInterval(storedMs);
+    }
     clock_.begin();
     // The framework OneWireTemperatureSensor misreads the DS18B20 in Wokwi, so the DallasTemperature driver stays.
     temperature_.begin();
@@ -64,6 +156,7 @@ CollarDevice::CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gate
         MODEST_LOG_W("Collar", "MPU-6050 did not answer at startup");
     }
     motion_.setFaultThreshold(CollarConfig::kMotionFaultReads);
+    disarmMotionWake();
 
     // Registration must precede initializeAsynchronousEngine(), which rejects later calls.
     appendSensorToScheduler(this, kReadingEvent, CollarConfig::kReadingIntervalMs, 0);
@@ -91,7 +184,7 @@ void CollarDevice::on(Event event) {
         motionFailed_ = true;
     } else if (event.identifier == kPulseSampleEvent) {
         heart_.addSample(millis());
-    } else if (event.identifier == kReadingEvent && millis() >= CollarConfig::kReadingIntervalMs) {
+    } else if (event.identifier == kReadingEvent && millis() >= CollarConfig::kReadingIntervalMs && !restSleepQueued_) {
         // The first report fires right after boot, before any interval has filled.
         buildAndQueueReading();
     }
@@ -118,9 +211,11 @@ void CollarDevice::buildAndQueueReading() {
 
     if (motionFailed_) {
         reading.activityIndexFailed = true;
+        power_.resetRest();
     } else {
         reading.hasActivityIndex = true;
         reading.activityIndex = activity_.index();
+        power_.observeActivity(reading.activityIndex, millis());
     }
     activity_.reset();
 
@@ -159,7 +254,15 @@ void CollarDevice::buildAndQueueReading() {
         reading.accuracyMeters = location.horizontalDilutionOfPrecision * CollarConfig::kGpsUereMeters;
     }
 
-    enqueueTelemetryPayload(std::make_unique<TelemetryReadingPackage>(reading));
+    // Armed before the packet is queued: the network task sleeps as soon as that packet is handled.
+    const bool sleepAfterSend = power_.shouldSleep(millis()) && armMotionWake();
+    const bool queued = enqueueTelemetryPayload(std::make_unique<TelemetryReadingPackage>(reading, sleepAfterSend));
+    if (sleepAfterSend && queued) {
+        // Readings stop here, so nothing can queue behind the one that precedes sleep.
+        restSleepQueued_ = true;
+    } else if (sleepAfterSend) {
+        disarmMotionWake();
+    }
     printSummary(reading);
 }
 
@@ -178,7 +281,12 @@ SendOutcome CollarDevice::post(const char* body) const {
 
 void CollarDevice::processQueuedTelemetryData(const TelemetryPackage* rawQueueItemPayload) const {
     // The device enqueues only TelemetryReadingPackage; the framework's diagnostics package is never requested.
-    const TelemetryReading& reading = static_cast<const TelemetryReadingPackage*>(rawQueueItemPayload)->reading();
+    const auto* package = static_cast<const TelemetryReadingPackage*>(rawQueueItemPayload);
+    // The queue is first in, first out, so this packet is the last one left before sleep.
+    if (package->isLastBeforeSleep()) {
+        sleepPending_ = true;
+    }
+    const TelemetryReading& reading = package->reading();
     char body[TelemetryPayload::kMaxLength];
     if (TelemetryPayload::serialize(reading, body, sizeof(body)) == 0) {
         Serial.printf("[edge] %s exceeds the payload buffer, dropped\n", reading.eventId);
@@ -238,5 +346,35 @@ void CollarDevice::maintainNetworkServices() const {
         ntpStarted_ = true;
         Serial.println("[clock] NTP sync started");
         TimeSynchronizationDriver::initialize(CollarConfig::kTimeZone, CollarConfig::kNtpServer);
+    }
+    if (sleepPending_) {
+        enterRestSleep();
+    }
+}
+
+// Runs after the reading before sleep has been handled, so no packet is left in the queue.
+void CollarDevice::enterRestSleep() const {
+    const uint32_t sleepMs = power_.sleepIntervalMs();
+    Serial.printf("[power] resting, sleeping for %lu s\n", static_cast<unsigned long>(sleepMs / 1000));
+    wifi_.disconnect();
+    esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(CollarConfig::kMotionWakePin), 1);
+    esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleepMs) * 1000ULL);
+    // Deep sleep cuts the UART, so the log line has to leave the transmit FIFO first.
+    Serial.flush();
+    esp_deep_sleep_start();
+}
+
+void CollarDevice::handleSerialLine(const String& line) {
+    static constexpr char kSleepIntervalCommand[] = "sleep-interval ";
+    if (!line.startsWith(kSleepIntervalCommand)) {
+        return;
+    }
+    const auto requestedMs = static_cast<uint32_t>(strtoul(line.c_str() + sizeof(kSleepIntervalCommand) - 1, nullptr, 10));
+    if (power_.applySleepInterval(requestedMs)) {
+        storeSleepInterval(requestedMs);
+        Serial.printf("[power] sleep interval set to %lu ms\n", static_cast<unsigned long>(requestedMs));
+    } else {
+        Serial.printf("[power] rejected sleep interval %lu, keeping %lu\n", static_cast<unsigned long>(requestedMs),
+                      static_cast<unsigned long>(power_.sleepIntervalMs()));
     }
 }

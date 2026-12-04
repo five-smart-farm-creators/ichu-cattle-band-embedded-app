@@ -45,6 +45,9 @@ void setup() {
 }
 
 void loop() {
-    // Sampling, networking and telemetry run on the framework's tasks; loop() only yields.
-    vTaskDelay(pdMS_TO_TICKS(60000));
+    // Serial commands are read here; sampling, networking and telemetry run on the framework's tasks.
+    if (Serial.available() > 0) {
+        collar->handleSerialLine(Serial.readStringUntil('\n'));
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
 }
