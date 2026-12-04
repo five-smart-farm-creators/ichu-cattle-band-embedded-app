@@ -6,6 +6,7 @@
 #include "ActivityIndexCalculator.h"
 #include "CollarClock.h"
 #include "HeartRateEstimator.h"
+#include "PowerProfile.h"
 #include "SendOutcome.h"
 #include "TemperatureSensor.h"
 
@@ -15,6 +16,8 @@ public:
     CollarDevice(WiFiConnectivityDriver& wifi, HttpGatewayClient& gateway);
 
     void on(Event event) override;
+    // Applies a serial command; only `sleep-interval <ms>` is known and other lines are ignored.
+    void handleSerialLine(const String& line);
 
 protected:
     void processQueuedTelemetryData(const TelemetryPackage* rawQueueItemPayload) const override;
@@ -28,6 +31,7 @@ private:
     void buildAndQueueReading();
     SendOutcome post(const char* body) const;
     void replayBufferedBodies() const;
+    void enterRestSleep() const;
 
     WiFiConnectivityDriver& wifi_;
     HttpGatewayClient& gateway_;
@@ -38,11 +42,16 @@ private:
     HeartRateEstimator heart_;
     ActivityIndexCalculator activity_;
     CollarClock clock_;
+    PowerProfile power_;
     bool motionFailed_ = false;
     uint32_t gpsUpdatedAtMs_ = 0;
+    // Set when the reading before sleep is queued; no reading is queued after it.
+    bool restSleepQueued_ = false;
     // Written by maintainNetworkServices(), which is const because the framework calls it on the network task.
     mutable bool wasConnected_ = false;
     mutable bool ntpStarted_ = false;
+    // Set when the network task handles the reading before sleep; maintainNetworkServices() then sleeps.
+    mutable bool sleepPending_ = false;
 };
 
 #endif  // COLLAR_DEVICE_H

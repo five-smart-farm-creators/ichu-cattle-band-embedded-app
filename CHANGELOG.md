@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Low-power profile: after a rest period the collar sleeps in ESP32 deep sleep and wakes on a timer or on motion through the MPU-6050 INT pin (GPIO7 on the ESP32-S3, GPIO36 on the classic ESP32). The sleep interval can be changed with the `sleep-interval <ms>` serial command.
 - Pin map for the classic ESP32-WROOM-32 board of the physical prototype, selected from the build target; the ESP32-S3 map is unchanged.
 
 ### Fixed

@@ -24,6 +24,7 @@
     [ "imu:GND", "esp:GND.1", "black", [] ],
     [ "imu:SDA", "esp:8", "blue", [] ],
     [ "imu:SCL", "esp:9", "green", [] ],
+    [ "imu:INT", "esp:7", "magenta", [] ],
     [ "battery:VCC", "esp:3V3.1", "red", [] ],
     [ "battery:GND", "esp:GND.1", "black", [] ],
     [ "battery:SIG", "esp:1", "orange", [] ],

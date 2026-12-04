@@ -7,10 +7,16 @@
 // Carries one reading through the framework queue; the network task builds the Edge body from it.
 class TelemetryReadingPackage : public TelemetryPackage {
 public:
-    explicit TelemetryReadingPackage(const TelemetryReading& reading) : reading_(reading) {}
+    TelemetryReadingPackage(const TelemetryReading& reading, const bool lastBeforeSleep)
+        : reading_(reading), lastBeforeSleep_(lastBeforeSleep) {}
 
     const TelemetryReading& reading() const {
         return reading_;
+    }
+
+    // Marks the reading after which the collar sleeps; the network task sleeps once it has handled it.
+    bool isLastBeforeSleep() const {
+        return lastBeforeSleep_;
     }
 
     // The Edge body is built by TelemetryPayload, so the flat writer only names the event.
@@ -20,6 +26,7 @@ public:
 
 private:
     TelemetryReading reading_;
+    bool lastBeforeSleep_;
 };
 
 #endif  // TELEMETRY_READING_PACKAGE_H

@@ -28,6 +28,7 @@ Framework classes in use: `Device`, `ImuSensor`, `GeolocationSensor`, `GasSensor
 | --- | --- | --- | --- | --- |
 | DS18B20 temperature probe | 1-Wire (DQ) | GPIO4 | GPIO4 | 4.7 kΩ pull-up between DQ and 3V3 |
 | MPU-6050 accelerometer | I2C (SDA, SCL) | GPIO8, GPIO9 | GPIO21, GPIO22 | Board default I2C pins; address 0x68, range ±4 g |
+| MPU-6050 interrupt (INT) | Digital output | GPIO7 | GPIO36 | Wakes the collar from deep sleep on motion; RTC-capable pin |
 | NEO-6M GPS module | UART1, 9600 baud | GPIO18 receives the module TX, GPIO17 drives the module RX | GPIO16 receives the module TX, GPIO17 drives the module RX | NMEA 0183 sentences |
 | Li-ion battery | ADC through a 1:2 divider | GPIO1 | GPIO33 | Two equal resistors halve the cell voltage |
 | SP-203 pulse sensor | Analog (ADC1) | GPIO5 | GPIO34 | Photoelectric PPG output around mid-rail |
@@ -52,6 +53,7 @@ ichu-cattle-band-embedded-app/
 ├── ActivityIndexCalculator.h/.cpp   activity index from the motion samples
 ├── HeartRateEstimator.h/.cpp        beat detection and heart rate from the SP-203
 ├── CollarClock.h/.cpp               event ids, UTC formatting and GPS time while offline
+├── PowerProfile.h/.cpp              rest rule and sleep interval limits
 ├── gps-neo6m.chip.c                 Wokwi NEO-6M chip
 ├── gps-neo6m.chip.json              chip pins and position sliders
 ├── gps-neo6m.chip.wasm              compiled chip loaded by Wokwi
@@ -152,7 +154,7 @@ The firmware prints one summary line per reading. Angle brackets mark values tha
 [edge] delivered <event id> (201)
 ```
 
-A temperature outside 30–45 °C prints `temp=out-of-range`, and a motion sensor that has stopped answering prints `activity=failed`. The pulse sensor prints `heart=no-contact` or `heart=out-of-range`, and the gas sensor prints `methane=warming-up` during its first minute. A restart with queued readings prints `[buffer] restored <count> readings`, and a delivered backlog prints `[buffer] sent <count> buffered readings`. `[edge] retry` and `[edge] rejected` report the HTTP status of a failed send. Other lines use the prefixes `[buffer]`, `[clock]`, `[edge]`, `[telemetry]` and `[wifi]`.
+A temperature outside 30–45 °C prints `temp=out-of-range`, and a motion sensor that has stopped answering prints `activity=failed`. The pulse sensor prints `heart=no-contact` or `heart=out-of-range`, and the gas sensor prints `methane=warming-up` during its first minute. A restart with queued readings prints `[buffer] restored <count> readings`, and a delivered backlog prints `[buffer] sent <count> buffered readings`. `[edge] retry` and `[edge] rejected` report the HTTP status of a failed send. Other lines use the prefixes `[buffer]`, `[clock]`, `[edge]`, `[power]`, `[telemetry]` and `[wifi]`.
 
 ---
 
@@ -189,6 +191,24 @@ The MQ-2 is neither calibrated nor selective (it also reacts to LPG, propane, hy
 
 ---
 
+## Low-Power Profile
+
+While the activity index stays at or below `kRestActivityIndex` (5.0) for `kRestPeriodMs` (60 s), the collar sends the reading that precedes sleep, disconnects Wi-Fi and enters ESP32 deep sleep for `kSleepIntervalMs` (30 s). The reading is sent or stored in LittleFS before the radio is switched off, and readings already stored there survive the sleep. The collar wakes on the timer, or on motion: the MPU-6050 interrupt on GPIO7 is armed with `MOT_THR` 32 (64 mg) held for `MOT_DUR` 50 ms. Readings resume 10 s after a wake, as after boot.
+
+The serial console changes the interval with `sleep-interval <ms>`. A value from `kMinSleepIntervalMs` (10 s) to `kMaxSleepIntervalMs` (600 s) is stored in NVS; any other value is rejected and the last valid interval is kept. The firmware prints:
+
+```text
+[power] resting, sleeping for <seconds> s
+[power] woke by timer
+[power] woke by motion
+[power] sleep interval set to <ms> ms
+[power] rejected sleep interval <ms>, keeping <ms>
+```
+
+The rest period starts again after each wake, so the collar stays awake for a full rest period before it can sleep again. The MPU-6050 stays in its normal mode during deep sleep, and the battery life of the collar has not been measured.
+
+---
+
 ## Known Limitations
 
 - The queue in LittleFS survives reboots and power loss. The framework writes one file per reading, so a cut during a write can lose the reading being stored. The queue holds 60 readings; the oldest one is dropped when it is full.
@@ -202,6 +222,8 @@ The MQ-2 is neither calibrated nor selective (it also reacts to LPG, propane, hy
 - The position accuracy is an approximation derived from HDOP.
 - The SP-203 is a fingertip sensor; reading it through cattle skin and hair is unproven.
 - The physical prototype has not been tested yet.
+- Deep sleep and the motion wake are not verified on the prototype. The Wokwi simulator may not wake from deep sleep, and `tests/collar-power.test.yaml` is not run by the Git Flow checks yet.
+- The rest threshold `kRestActivityIndex` and the motion threshold `kMotionWakeThreshold` are placeholders until they are calibrated on animals.
 
 ---
 
